@@ -44,3 +44,27 @@ in `blacs/tab_base_classes.py`. The matching PulseBlaster timestamp block is
 installed only in the `labscript-dev` environment. It records the buffered and
 post-shot worker boundaries, plus the software call immediately before and
 after `pb_start()`. The test parser is kept with the isolated test files.
+
+## Timing-only Spectrum shot
+
+The `performance_hack` branch was tested with an explicit no-output marker:
+
+```text
+codex_timing_only_no_output = True
+```
+
+The marker is stored on the HDF5 group for `spectrum_awg_808AOD`. The external
+Spectrum worker reads it during `transition_to_buffered()`, calls
+`hardware.stop_card()`, and returns before command parsing, profile generation,
+DMA upload, sequence setup, card status queries, or card re-arming.
+
+The isolated source, compiled shots, log parser, and results are stored at:
+
+```text
+C:\Users\RoyTest\labscript-suite\codex_tests\awg_worker_no_output_timing_20260720
+```
+
+The test shot contains only `pulseblaster_0` and `spectrum_awg_808AOD`. Its
+PulseBlaster program has zero output flags in every instruction, so it never
+asserts the AWG trigger line. The worker change is enclosed in marked
+`CODEX CHANGE START` and `CODEX CHANGE END` blocks for removal.
