@@ -40,6 +40,24 @@ import labscript_utils.properties
 from blacs.tab_base_classes import MODE_MANUAL, MODE_TRANSITION_TO_BUFFERED, MODE_TRANSITION_TO_MANUAL, MODE_BUFFERED, MODE_POST_EXP, MODE_TRANSITION_TO_POST_EXP  
 import blacs.plugins as plugins
 
+# CODEX CHANGE START: performance cache A/B diagnostics
+from blacs.codex_timing import log_event as _write_timing_event
+
+
+def _environment_flag(name, default=True):
+    """Read one simple boolean environment flag."""
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def log_event(logger, event, shot_file=None, **fields):
+    """Write queue timing only when diagnostics are explicitly enabled."""
+    if _environment_flag('BLACS_CACHE_DIAGNOSTICS', default=False):
+        _write_timing_event(logger, event, shot_file, **fields)
+# CODEX CHANGE END: performance cache A/B diagnostics
+
 
 def tempfilename(prefix='BLACS-temp-', suffix='.h5'):
     """Return a filepath appropriate for use as a temporary file"""
@@ -129,6 +147,15 @@ class QueueManager(object):
         self._performance_shot_metadata = {}
         self._performance_front_panel_data = None
         self._performance_reuse_front_panel = False
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        self._performance_cache_enabled = _environment_flag(
+            'BLACS_PERFORMANCE_CACHE', default=True
+        )
+        self._diagnostic_preload_count = int(
+            os.environ.get('BLACS_DIAGNOSTIC_PRELOAD_COUNT', '0').strip() or 0
+        )
+        self._diagnostic_preload_received = 0
+        # CODEX CHANGE END: performance cache A/B diagnostics
         # CODEX CHANGE END: performance_hack branch
         
         self._logger = logging.getLogger('BLACS.QueueManager')   
@@ -397,39 +424,143 @@ class QueueManager(object):
             self._model.insertRow(0,QStandardItem(h5file))
     
     def process_request(self,h5_filepath):
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_process_request_start',
+            h5_filepath,
+            cache_enabled=self._performance_cache_enabled,
+        )
+        if (
+            self._diagnostic_preload_count
+            and self._diagnostic_preload_received == 0
+        ):
+            self.manager_paused = True
+            log_event(
+                self._logger,
+                'queue_diagnostic_preload_paused',
+                h5_filepath,
+                preload_count=self._diagnostic_preload_count,
+            )
+        log_event(
+            self._logger,
+            'queue_connection_table_check_start',
+            h5_filepath,
+        )
+        # CODEX CHANGE END: performance cache A/B diagnostics
         # check connection table
         try:
             new_conn = ConnectionTable(h5_filepath, logging_prefix='BLACS')
         except Exception:
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(
+                self._logger,
+                'queue_connection_table_check_end',
+                h5_filepath,
+                outcome='error',
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
             return "H5 file not accessible to Control PC\n"
         result,error = inmain(self.BLACS.connection_table.compare_to,new_conn)
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_connection_table_check_end',
+            h5_filepath,
+            outcome='match' if result else 'mismatch',
+        )
+        # CODEX CHANGE END: performance cache A/B diagnostics
         if result:
             # Has this run file been run already?
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(self._logger, 'queue_rerun_check_start', h5_filepath)
+            # CODEX CHANGE END: performance cache A/B diagnostics
             with h5py.File(h5_filepath, 'r') as h5_file:
                 if 'data' in h5_file['/']:
                     rerun = True
                 else:
                     rerun = False
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(
+                self._logger,
+                'queue_rerun_check_end',
+                h5_filepath,
+                rerun=rerun,
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
             if rerun or self.is_in_queue(h5_filepath):
                 self._logger.debug('Run file has already been run! Creating a fresh copy to rerun')
                 new_h5_filepath, repeat_number = self.new_rep_name(h5_filepath)
                 # Keep counting up until we get a filename that isn't in the filesystem:
                 while os.path.exists(new_h5_filepath):
                     new_h5_filepath, repeat_number = self.new_rep_name(new_h5_filepath)
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(
+                    self._logger,
+                    'queue_clean_h5_start',
+                    new_h5_filepath,
+                    source_file=h5_filepath,
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 success = self.clean_h5_file(h5_filepath, new_h5_filepath, repeat_number=repeat_number)
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(
+                    self._logger,
+                    'queue_clean_h5_end',
+                    new_h5_filepath,
+                    source_file=h5_filepath,
+                    success=success,
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 if not success:
                    return 'Cannot create a re run of this experiment. Is it a valid run file?'
                 # CODEX CHANGE START: performance_hack branch
                 self._cache_performance_shot_metadata(new_h5_filepath)
                 # CODEX CHANGE END: performance_hack branch
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_append_start', new_h5_filepath)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 self.append([new_h5_filepath])
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_append_end', new_h5_filepath)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 message = "Experiment added successfully: experiment to be re-run\n"
+                queued_path = new_h5_filepath
             else:
                 # CODEX CHANGE START: performance_hack branch
                 self._cache_performance_shot_metadata(h5_filepath)
                 # CODEX CHANGE END: performance_hack branch
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_append_start', h5_filepath)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 self.append([h5_filepath])
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_append_end', h5_filepath)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 message = "Experiment added successfully\n"
+                queued_path = h5_filepath
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            if self._diagnostic_preload_count:
+                self._diagnostic_preload_received += 1
+                if (
+                    self._diagnostic_preload_received
+                    >= self._diagnostic_preload_count
+                ):
+                    log_event(
+                        self._logger,
+                        'queue_diagnostic_preload_released',
+                        queued_path,
+                        preload_count=self._diagnostic_preload_count,
+                    )
+                    self.manager_paused = False
+            log_event(
+                self._logger,
+                'queue_process_request_end',
+                queued_path,
+                cache_enabled=self._performance_cache_enabled,
+                outcome='queued',
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
             if self.manager_paused:
                 message += "Warning: Queue is currently paused\n"
             if not self.manager_running:
@@ -454,8 +585,17 @@ class QueueManager(object):
         stat_result = os.stat(h5_filepath)
         return stat_result.st_mtime_ns, stat_result.st_size
 
-    def _read_shot_device_metadata(self, h5_filepath):
+    def _read_shot_device_metadata(self, h5_filepath, phase='lookup'):
         """Read the normal BLACS device metadata from one compiled shot file."""
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_metadata_h5_read_start',
+            h5_filepath,
+            phase=phase,
+            cache_enabled=self._performance_cache_enabled,
+        )
+        # CODEX CHANGE END: performance cache A/B diagnostics
         devices_in_use = {}
         start_order = {}
         stop_order = {}
@@ -467,19 +607,64 @@ class QueueManager(object):
                 devices_in_use[name] = self.BLACS.tablist[name]
                 start_order[name] = device_properties.get('start_order', None)
                 stop_order[name] = device_properties.get('stop_order', None)
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_metadata_h5_read_end',
+            h5_filepath,
+            phase=phase,
+            cache_enabled=self._performance_cache_enabled,
+            device_count=len(devices_in_use),
+        )
+        # CODEX CHANGE END: performance cache A/B diagnostics
         return devices_in_use, start_order, stop_order
 
     def _cache_performance_shot_metadata(self, h5_filepath):
         """Cache only the known two-device sequence used on this control PC."""
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_metadata_preload_start',
+            h5_filepath,
+            cache_enabled=self._performance_cache_enabled,
+        )
+        if not self._performance_cache_enabled:
+            log_event(
+                self._logger,
+                'queue_metadata_preload_end',
+                h5_filepath,
+                cache_enabled=False,
+                outcome='disabled',
+            )
+            return
+        # CODEX CHANGE END: performance cache A/B diagnostics
         try:
-            metadata = self._read_shot_device_metadata(h5_filepath)
+            metadata = self._read_shot_device_metadata(h5_filepath, phase='preload')
             device_names = frozenset(metadata[0])
             if device_names != PERFORMANCE_HACK_DEVICE_NAMES:
                 self._performance_shot_metadata.pop(h5_filepath, None)
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(
+                    self._logger,
+                    'queue_metadata_preload_end',
+                    h5_filepath,
+                    cache_enabled=True,
+                    outcome='device_mismatch',
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 return
             self._performance_shot_metadata[h5_filepath] = (
                 self._shot_file_signature(h5_filepath), metadata
             )
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(
+                self._logger,
+                'queue_metadata_preload_end',
+                h5_filepath,
+                cache_enabled=True,
+                outcome='cached',
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
         except Exception:
             # A cache miss is safe. The queue manager will use the normal path.
             self._performance_shot_metadata.pop(h5_filepath, None)
@@ -488,19 +673,64 @@ class QueueManager(object):
                 h5_filepath,
                 exc_info=True,
             )
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(
+                self._logger,
+                'queue_metadata_preload_end',
+                h5_filepath,
+                cache_enabled=True,
+                outcome='error',
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
 
     def get_shot_device_metadata(self, h5_filepath):
         """Return metadata and whether the local performance path is eligible."""
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_metadata_lookup_start',
+            h5_filepath,
+            cache_enabled=self._performance_cache_enabled,
+        )
+        if not self._performance_cache_enabled:
+            metadata = self._read_shot_device_metadata(h5_filepath, phase='lookup')
+            is_eligible = frozenset(metadata[0]) == PERFORMANCE_HACK_DEVICE_NAMES
+            log_event(
+                self._logger,
+                'queue_metadata_lookup_end',
+                h5_filepath,
+                cache_enabled=False,
+                outcome='disabled_read',
+                performance_eligible=is_eligible,
+            )
+            return (*metadata, is_eligible)
+        miss_reason = 'not_preloaded'
+        # CODEX CHANGE END: performance cache A/B diagnostics
         cached = self._performance_shot_metadata.get(h5_filepath)
         if cached is not None:
             cached_signature, metadata = cached
             try:
                 if self._shot_file_signature(h5_filepath) == cached_signature:
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(
+                        self._logger,
+                        'queue_metadata_lookup_end',
+                        h5_filepath,
+                        cache_enabled=True,
+                        outcome='hit',
+                        performance_eligible=True,
+                    )
+                    # CODEX CHANGE END: performance cache A/B diagnostics
                     return (*metadata, True)
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                miss_reason = 'signature_changed'
+                # CODEX CHANGE END: performance cache A/B diagnostics
             except OSError:
-                pass
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                miss_reason = 'stat_error'
+                # CODEX CHANGE END: performance cache A/B diagnostics
 
-        metadata = self._read_shot_device_metadata(h5_filepath)
+        metadata = self._read_shot_device_metadata(h5_filepath, phase='lookup')
         is_eligible = frozenset(metadata[0]) == PERFORMANCE_HACK_DEVICE_NAMES
         if is_eligible:
             try:
@@ -509,6 +739,16 @@ class QueueManager(object):
                 )
             except OSError:
                 pass
+        # CODEX CHANGE START: performance cache A/B diagnostics
+        log_event(
+            self._logger,
+            'queue_metadata_lookup_end',
+            h5_filepath,
+            cache_enabled=True,
+            outcome='miss_' + miss_reason,
+            performance_eligible=is_eligible,
+        )
+        # CODEX CHANGE END: performance cache A/B diagnostics
         return (*metadata, is_eligible)
     # CODEX CHANGE END: performance_hack branch
             
@@ -675,6 +915,14 @@ class QueueManager(object):
                 path = self.get_next_file()
                 self.set_status('Preparing shot...', path)
                 logger.info('Got a file: %s'%path)
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(
+                    self._logger,
+                    'queue_shot_iteration_start',
+                    path,
+                    cache_enabled=self._performance_cache_enabled,
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
             except Exception:
                 # If no files, sleep for 1s,
                 self.set_status("Idle")
@@ -864,11 +1112,35 @@ class QueueManager(object):
                 # Between eligible queued shots BLACS never returns control to
                 # manual mode, so reuse the previous snapshot. It is still saved
                 # into every HDF5 file below.
-                if performance_eligible and reuse_front_panel and self._performance_front_panel_data is not None:
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                front_panel_cache_hit = (
+                    self._performance_cache_enabled
+                    and performance_eligible
+                    and reuse_front_panel
+                    and self._performance_front_panel_data is not None
+                )
+                log_event(
+                    self._logger,
+                    'queue_front_panel_cache_decision',
+                    path,
+                    cache_enabled=self._performance_cache_enabled,
+                    cache_hit=front_panel_cache_hit,
+                    performance_eligible=performance_eligible,
+                    reuse_requested=bool(reuse_front_panel),
+                    snapshot_available=self._performance_front_panel_data is not None,
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
+                if front_panel_cache_hit:
                     states, tab_positions, window_data, plugin_data = self._performance_front_panel_data
                 else:
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(self._logger, 'queue_front_panel_get_start', path)
+                    # CODEX CHANGE END: performance cache A/B diagnostics
                     states,tab_positions,window_data,plugin_data = self.BLACS.front_panel_settings.get_save_data()
-                    if performance_eligible:
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(self._logger, 'queue_front_panel_get_end', path)
+                    # CODEX CHANGE END: performance cache A/B diagnostics
+                    if self._performance_cache_enabled and performance_eligible:
                         self._performance_front_panel_data = (
                             states, tab_positions, window_data, plugin_data
                         )
@@ -1001,17 +1273,40 @@ class QueueManager(object):
             ##########################################################################################################################################
             # start new try/except block here                   
             try:
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_result_h5_start', path)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 with h5py.File(path,'r+') as hdf5_file:
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(self._logger, 'queue_front_panel_store_start', path)
+                    # CODEX CHANGE END: performance cache A/B diagnostics
                     self.BLACS.front_panel_settings.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=False, save_queue_data=False)
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(self._logger, 'queue_front_panel_store_end', path)
+                    # CODEX CHANGE END: performance cache A/B diagnostics
 
                     data_group = hdf5_file['/'].create_group('data')
                     # stamp with the run time of the experiment
                     hdf5_file.attrs['run time'] = run_time.strftime('%Y%m%dT%H%M%S.%f')
-                
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_result_h5_end', path)
+                # CODEX CHANGE END: performance cache A/B diagnostics
+
                 # check if there is another file in the queue already
                 queued_experiments = True
                 try:
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(self._logger, 'queue_has_next_start', path)
+                    # CODEX CHANGE END: performance cache A/B diagnostics
                     queued_experiments = self.has_next_file()
+                    # CODEX CHANGE START: performance cache A/B diagnostics
+                    log_event(
+                        self._logger,
+                        'queue_has_next_end',
+                        path,
+                        has_next=queued_experiments,
+                    )
+                    # CODEX CHANGE END: performance cache A/B diagnostics
                 except Exception:
                     pass
 
@@ -1111,7 +1406,9 @@ class QueueManager(object):
             # Reuse a front-panel snapshot only for the immediate next shot.
             # The normal post-experiment path still handles the final shot.
             self._performance_reuse_front_panel = (
-                performance_eligible and queued_experiments
+                self._performance_cache_enabled
+                and performance_eligible
+                and queued_experiments
             )
             if not self._performance_reuse_front_panel:
                 self._performance_front_panel_data = None
@@ -1134,7 +1431,13 @@ class QueueManager(object):
 
             # Submit to the analysis server
             if send_to_analysis:
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_analysis_submit_start', path)
+                # CODEX CHANGE END: performance cache A/B diagnostics
                 self.BLACS.analysis_submission.get_queue().put(['file', path])
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(self._logger, 'queue_analysis_submit_end', path)
+                # CODEX CHANGE END: performance cache A/B diagnostics
 
             ##########################################################################################################################################
             #                                                        Plugin callbacks                                                                #
@@ -1144,6 +1447,14 @@ class QueueManager(object):
                     callback(path)
                 except Exception:
                     logger.exception("Plugin callback raised an exception")
+            # CODEX CHANGE START: performance cache A/B diagnostics
+            log_event(
+                self._logger,
+                'queue_shot_iteration_end',
+                path,
+                cache_enabled=self._performance_cache_enabled,
+            )
+            # CODEX CHANGE END: performance cache A/B diagnostics
 
             ##########################################################################################################################################
             #                                                        Repeat Experiment?                                                              #
