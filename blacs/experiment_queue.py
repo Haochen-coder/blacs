@@ -49,6 +49,15 @@ def tempfilename(prefix='BLACS-temp-', suffix='.h5'):
 
 FILEPATH_COLUMN = 0
 
+# CODEX CHANGE START: performance_hack branch
+# These are the only devices validated for the local multishot performance path.
+# Other device sets always use the normal HDF5 metadata path.
+PERFORMANCE_HACK_DEVICE_NAMES = frozenset((
+    'pulseblaster_0',
+    'spectrum_awg_808AOD',
+))
+# CODEX CHANGE END: performance_hack branch
+
 class QueueTreeview(QTreeView):
     def __init__(self,*args,**kwargs):
         QTreeView.__init__(self,*args,**kwargs)
@@ -113,6 +122,14 @@ class QueueManager(object):
         self._manager_repeat = False
         self._manager_repeat_mode = self.REPEAT_ALL
         self.master_pseudoclock = self.BLACS.connection_table.master_pseudoclock
+
+        # CODEX CHANGE START: performance_hack branch
+        # Cache metadata when a shot is added to the queue. This moves HDF5
+        # metadata reads away from the time between two shots.
+        self._performance_shot_metadata = {}
+        self._performance_front_panel_data = None
+        self._performance_reuse_front_panel = False
+        # CODEX CHANGE END: performance_hack branch
         
         self._logger = logging.getLogger('BLACS.QueueManager')   
         
@@ -209,6 +226,11 @@ class QueueManager(object):
     def _toggle_clear(self):
         self._model.clear()
         self._create_headers()
+        # CODEX CHANGE START: performance_hack branch
+        self._performance_shot_metadata.clear()
+        self._performance_front_panel_data = None
+        self._performance_reuse_front_panel = False
+        # CODEX CHANGE END: performance_hack branch
 
     @property
     @inmain_decorator(True)
@@ -397,9 +419,15 @@ class QueueManager(object):
                 success = self.clean_h5_file(h5_filepath, new_h5_filepath, repeat_number=repeat_number)
                 if not success:
                    return 'Cannot create a re run of this experiment. Is it a valid run file?'
+                # CODEX CHANGE START: performance_hack branch
+                self._cache_performance_shot_metadata(new_h5_filepath)
+                # CODEX CHANGE END: performance_hack branch
                 self.append([new_h5_filepath])
                 message = "Experiment added successfully: experiment to be re-run\n"
             else:
+                # CODEX CHANGE START: performance_hack branch
+                self._cache_performance_shot_metadata(h5_filepath)
+                # CODEX CHANGE END: performance_hack branch
                 self.append([h5_filepath])
                 message = "Experiment added successfully\n"
             if self.manager_paused:
@@ -419,6 +447,70 @@ class QueueManager(object):
                        "Please verify your experiment script matches the current experiment configuration, and try again\n"
                        "The error was %s\n"%error)
             return message
+
+    # CODEX CHANGE START: performance_hack branch
+    def _shot_file_signature(self, h5_filepath):
+        """Return a cheap signature used to reject a stale metadata cache."""
+        stat_result = os.stat(h5_filepath)
+        return stat_result.st_mtime_ns, stat_result.st_size
+
+    def _read_shot_device_metadata(self, h5_filepath):
+        """Read the normal BLACS device metadata from one compiled shot file."""
+        devices_in_use = {}
+        start_order = {}
+        stop_order = {}
+        with h5py.File(h5_filepath, 'r') as hdf5_file:
+            for name in hdf5_file['devices']:
+                device_properties = labscript_utils.properties.get(
+                    hdf5_file, name, 'device_properties'
+                )
+                devices_in_use[name] = self.BLACS.tablist[name]
+                start_order[name] = device_properties.get('start_order', None)
+                stop_order[name] = device_properties.get('stop_order', None)
+        return devices_in_use, start_order, stop_order
+
+    def _cache_performance_shot_metadata(self, h5_filepath):
+        """Cache only the known two-device sequence used on this control PC."""
+        try:
+            metadata = self._read_shot_device_metadata(h5_filepath)
+            device_names = frozenset(metadata[0])
+            if device_names != PERFORMANCE_HACK_DEVICE_NAMES:
+                self._performance_shot_metadata.pop(h5_filepath, None)
+                return
+            self._performance_shot_metadata[h5_filepath] = (
+                self._shot_file_signature(h5_filepath), metadata
+            )
+        except Exception:
+            # A cache miss is safe. The queue manager will use the normal path.
+            self._performance_shot_metadata.pop(h5_filepath, None)
+            self._logger.warning(
+                'Could not cache BLACS metadata for %s; using the normal path.',
+                h5_filepath,
+                exc_info=True,
+            )
+
+    def get_shot_device_metadata(self, h5_filepath):
+        """Return metadata and whether the local performance path is eligible."""
+        cached = self._performance_shot_metadata.get(h5_filepath)
+        if cached is not None:
+            cached_signature, metadata = cached
+            try:
+                if self._shot_file_signature(h5_filepath) == cached_signature:
+                    return (*metadata, True)
+            except OSError:
+                pass
+
+        metadata = self._read_shot_device_metadata(h5_filepath)
+        is_eligible = frozenset(metadata[0]) == PERFORMANCE_HACK_DEVICE_NAMES
+        if is_eligible:
+            try:
+                self._performance_shot_metadata[h5_filepath] = (
+                    self._shot_file_signature(h5_filepath), metadata
+                )
+            except OSError:
+                pass
+        return (*metadata, is_eligible)
+    # CODEX CHANGE END: performance_hack branch
             
     def new_rep_name(self, h5_filepath):
         basename, ext = os.path.splitext(h5_filepath)
@@ -592,6 +684,12 @@ class QueueManager(object):
             devices_in_use = {}
             transition_list = {}   
             self.current_queue = queue.Queue()
+            # CODEX CHANGE START: performance_hack branch
+            # This value is set only after a successful eligible shot. Clear it
+            # now so every abort, pause, or error returns to normal behaviour.
+            reuse_front_panel = self._performance_reuse_front_panel
+            self._performance_reuse_front_panel = False
+            # CODEX CHANGE END: performance_hack branch
 
             # Function to be run when abort button is clicked
             def abort_function():
@@ -636,19 +734,16 @@ class QueueManager(object):
 
                 start_time = time.time()
                 
-                # TODO:OPT: opening this h5 file causes a 40-60ms delay depending on your shot length. 
-                # See blacs/performance_hacks for how to get around this.
-                with h5py.File(path, 'r') as hdf5_file:
-                    devices_in_use = {}
-                    start_order = {}
-                    stop_order = {}
-                    for name in  hdf5_file['devices']:
-                        device_properties = labscript_utils.properties.get(
-                            hdf5_file, name, 'device_properties'
-                        )
-                        devices_in_use[name] = self.BLACS.tablist[name]
-                        start_order[name] = device_properties.get('start_order', None)
-                        stop_order[name] = device_properties.get('stop_order', None)
+                # CODEX CHANGE START: performance_hack branch
+                # Use metadata captured when this exact HDF5 file entered the
+                # queue. A modified file or any other device set reads HDF5 here.
+                (
+                    devices_in_use,
+                    start_order,
+                    stop_order,
+                    performance_eligible,
+                ) = self.get_shot_device_metadata(path)
+                # CODEX CHANGE END: performance_hack branch
 
                 # Sort the devices into groups based on their start_order and stop_order
                 start_groups = defaultdict(set)
@@ -765,8 +860,19 @@ class QueueManager(object):
                 #                                                             SCIENCE!                                                                   #
                 ##########################################################################################################################################
             
-                # Get front panel data, but don't save it to the h5 file until the experiment ends:
-                states,tab_positions,window_data,plugin_data = self.BLACS.front_panel_settings.get_save_data()
+                # CODEX CHANGE START: performance_hack branch
+                # Between eligible queued shots BLACS never returns control to
+                # manual mode, so reuse the previous snapshot. It is still saved
+                # into every HDF5 file below.
+                if performance_eligible and reuse_front_panel and self._performance_front_panel_data is not None:
+                    states, tab_positions, window_data, plugin_data = self._performance_front_panel_data
+                else:
+                    states,tab_positions,window_data,plugin_data = self.BLACS.front_panel_settings.get_save_data()
+                    if performance_eligible:
+                        self._performance_front_panel_data = (
+                            states, tab_positions, window_data, plugin_data
+                        )
+                # CODEX CHANGE END: performance_hack branch
                 # self.set_status("Running (program time: %.3fs)..."%(time.time() - start_time), path)
                     
                 # A Queue for event-based notification of when the experiment has finished.
@@ -975,6 +1081,10 @@ class QueueManager(object):
                 zprocess.raise_exception_in_thread(sys.exc_info())
                 
             if error_condition:                
+                # CODEX CHANGE START: performance_hack branch
+                self._performance_front_panel_data = None
+                self._performance_reuse_front_panel = False
+                # CODEX CHANGE END: performance_hack branch
                 # clean up the h5 file
                 self.manager_paused = True
                 # is this a repeat?
@@ -996,6 +1106,16 @@ class QueueManager(object):
                 self.prepend(path)
                 
                 continue
+
+            # CODEX CHANGE START: performance_hack branch
+            # Reuse a front-panel snapshot only for the immediate next shot.
+            # The normal post-experiment path still handles the final shot.
+            self._performance_reuse_front_panel = (
+                performance_eligible and queued_experiments
+            )
+            if not self._performance_reuse_front_panel:
+                self._performance_front_panel_data = None
+            # CODEX CHANGE END: performance_hack branch
             
             ##########################################################################################################################################
             #                                                        Analysis Submission                                                             #
