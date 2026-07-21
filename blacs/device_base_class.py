@@ -652,7 +652,12 @@ class DeviceTab(Tab):
         raise NotImplementedError('The device %s has not implemented a start method and so cannot be used to trigger the experiment to begin. Please implement the start method or use a different pseudoclock as the master pseudoclock'%self.device_name)
     
     @define_state(MODE_MANUAL|MODE_POST_EXP,True)
-    def transition_to_buffered(self,h5_file,notify_queue): 
+    def transition_to_buffered(self,h5_file,notify_queue):
+        # CODEX CHANGE START: record the shot path on the Tab instance (main-process
+        # side) so Tab.mainloop's diagnostic log_event calls can be grouped by shot,
+        # matching the same string QueueManager already passes as `path` elsewhere.
+        self._codex_timing_h5file = h5_file
+        # CODEX CHANGE END
         # Get rid of any "remote values changed" dialog
         if self._changed_widget_set:
             with qtlock:
