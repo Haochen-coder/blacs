@@ -815,7 +815,14 @@ class DeviceTab(Tab):
         
         if success:
             if skip_manual:
-                # Update the channel with the final values of the run, but no need to 
+                # CODEX CHANGE START: measure the skip_manual front-panel
+                # GUI-update loop's own wall-clock cost and channel count.
+                from blacs.codex_timing import log_event
+
+                _gui_update_start = time.perf_counter()
+                _gui_update_channels = 0
+                # CODEX CHANGE END
+                # Update the channel with the final values of the run, but no need to
                 # grab the QTlock and update the GUI.
                 for channel, value in self._final_values.items():
                     if channel in self._AO:
@@ -826,6 +833,19 @@ class DeviceTab(Tab):
                         self._image[channel].set_value(value,program=False,update_gui=True)
                     elif channel in self._DDS:
                         self._DDS[channel].set_value(value,program=False,update_gui=True)
+                    # CODEX CHANGE START
+                    _gui_update_channels += 1
+                    # CODEX CHANGE END
+
+                # CODEX CHANGE START: log the measured loop cost.
+                log_event(
+                    self.logger,
+                    'skip_manual_gui_update',
+                    device=self.device_name,
+                    channels=_gui_update_channels,
+                    elapsed_ms=(time.perf_counter() - _gui_update_start) * 1000.0,
+                )
+                # CODEX CHANGE END
 
                 # Do not transition_to_manual, continue state machine flow from
                 # the MODE_POST_EXP state
