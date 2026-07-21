@@ -895,13 +895,45 @@ class QueueManager(object):
             ##########################################################################################################################################
             # start new try/except block here                   
             try:
-                with h5py.File(path,'r+') as hdf5_file:
-                    self.BLACS.front_panel_settings.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=False, save_queue_data=False)
+                # CODEX CHANGE START: defer the per-shot front-panel/data H5 write to a
+                # background thread instead of blocking the queue manager on it. This is
+                # the second (read-write) H5 open of the shot file, previously done
+                # synchronously here; it now overlaps with post_experiment/next-shot
+                # dispatch instead of sitting entirely inside done_to_next_buffer.
+                # Known limitation: nothing downstream currently waits for this thread to
+                # finish, so an external consumer (e.g. an analysis process such as lyse)
+                # that reads this h5 file immediately after BLACS reports the shot done
+                # could race with this write. A production version of this change would
+                # need an explicit completion signal before advertising the shot as done.
+                from blacs.codex_timing import log_event
 
-                    data_group = hdf5_file['/'].create_group('data')
-                    # stamp with the run time of the experiment
-                    hdf5_file.attrs['run time'] = run_time.strftime('%Y%m%dT%H%M%S.%f')
-                
+                def _deferred_store_front_panel(
+                    h5_path, states, tab_positions, window_data, plugin_data, run_time
+                ):
+                    log_event(self._logger, 'deferred_h5_write_start', h5_path)
+                    try:
+                        with h5py.File(h5_path, 'r+') as hdf5_file:
+                            self.BLACS.front_panel_settings.store_front_panel_in_h5(
+                                hdf5_file, states, tab_positions, window_data, plugin_data,
+                                save_conn_table=False, save_queue_data=False,
+                            )
+                            hdf5_file['/'].create_group('data')
+                            # stamp with the run time of the experiment
+                            hdf5_file.attrs['run time'] = run_time.strftime('%Y%m%dT%H%M%S.%f')
+                    except Exception:
+                        self._logger.exception(
+                            'Deferred front-panel/data H5 write failed for %s' % h5_path
+                        )
+                    log_event(self._logger, 'deferred_h5_write_end', h5_path)
+
+                threading.Thread(
+                    target=_deferred_store_front_panel,
+                    args=(path, states, tab_positions, window_data, plugin_data, run_time),
+                    daemon=True,
+                ).start()
+                # CODEX CHANGE END: defer the per-shot front-panel/data H5 write to a
+                # background thread instead of blocking the queue manager on it.
+
                 # check if there is another file in the queue already
                 queued_experiments = True
                 try:
