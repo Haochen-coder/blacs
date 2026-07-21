@@ -527,7 +527,19 @@ class QueueManager(object):
         #TODO: put in general configuration
         timeout_limit = 300 #seconds
         self.set_status("Idle")
-        
+
+        # CODEX CHANGE START: disable Qt repainting for the whole BLACS main
+        # window, to test whether GUI repaint/compositing cost (rather than
+        # window-minimize specifically) explains the large speedup observed
+        # when the BLACS window is minimized. This is a blunt, permanent
+        # disable for this timing experiment only -- a production version
+        # would need to re-enable updates on pause/idle so the UI is usable.
+        from blacs.codex_timing import log_event
+
+        inmain(self._ui.setUpdatesEnabled, False)
+        log_event(self._logger, 'gui_updates_disabled')
+        # CODEX CHANGE END: disable Qt repainting for the whole BLACS main window.
+
         while self.manager_running:
             # If the pause button is pushed in, sleep
             if self.manager_paused:
