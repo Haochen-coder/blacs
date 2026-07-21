@@ -486,7 +486,23 @@ class QueueManager(object):
             
     @inmain_decorator(wait_for_return=True)
     def get_next_file(self):
-        return str(self._model.takeRow(0)[0].text())
+        # CODEX CHANGE START: measure the queue treeview model's per-shot
+        # row-removal cost, to test whether this (rather than the
+        # front-panel skip_manual GUI touch, already ruled out) is a
+        # meaningful contributor to the per-shot repaint cost.
+        from blacs.codex_timing import log_event
+
+        _start = time.perf_counter()
+        _row_count_before = self._model.rowCount()
+        result = str(self._model.takeRow(0)[0].text())
+        log_event(
+            self._logger,
+            'queue_takerow',
+            rows_before=_row_count_before,
+            elapsed_ms=(time.perf_counter() - _start) * 1000.0,
+        )
+        return result
+        # CODEX CHANGE END
     
     @inmain_decorator(wait_for_return=True)
     def has_next_file(self):
