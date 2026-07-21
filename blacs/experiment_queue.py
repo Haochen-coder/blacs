@@ -1111,7 +1111,7 @@ class QueueManager(object):
                 # CODEX CHANGE START: diagnostic bracket spanning the front-panel-data
                 # step regardless of cache hit/miss, for direct comparison against the
                 # unconditional get_save_data() bracket used on the no-cache branches.
-                log_event(self._logger, 'diag_get_save_data_start', path)
+                _write_timing_event(self._logger, 'diag_get_save_data_start', path)
                 # CODEX CHANGE END
                 # CODEX CHANGE START: performance_hack branch
                 # Between eligible queued shots BLACS never returns control to
@@ -1151,7 +1151,7 @@ class QueueManager(object):
                         )
                 # CODEX CHANGE END: performance_hack branch
                 # CODEX CHANGE START: diagnostic bracket spanning the front-panel-data step
-                log_event(self._logger, 'diag_get_save_data_end', path)
+                _write_timing_event(self._logger, 'diag_get_save_data_end', path)
                 # CODEX CHANGE END
                 # self.set_status("Running (program time: %.3fs)..."%(time.time() - start_time), path)
                     
@@ -1326,7 +1326,7 @@ class QueueManager(object):
                 # After the post_experiment state has been executed, implicitly transition to
                 # manual below if necessary
                 # CODEX CHANGE START: diagnostic bracket for post_experiment dispatch + wait
-                log_event(self._logger, 'diag_post_experiment_dispatch_start', path)
+                _write_timing_event(self._logger, 'diag_post_experiment_dispatch_start', path)
                 while stop_groups:
                     transition_list = {}
                     # Transition the next group to manual mode:
@@ -1373,7 +1373,7 @@ class QueueManager(object):
                         tab = devices_in_use[name]
                         inmain(tab.disconnect_restart_receiver, restart_function)
                         del transition_list[name]
-                log_event(self._logger, 'diag_post_experiment_dispatch_end', path)
+                _write_timing_event(self._logger, 'diag_post_experiment_dispatch_end', path)
                 # CODEX CHANGE END: diagnostic bracket for post_experiment dispatch + wait
 
                 if error_condition:
