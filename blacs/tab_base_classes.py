@@ -890,10 +890,17 @@ class Tab(object):
                                     raise Exception(message)
                                 logger.debug('Worker reported job started, waiting for completion')
 
-                                active_workers.append((worker_process, from_worker))
+                                active_workers.append((worker_process, from_worker, worker_function))
 
-                            for worker_process, from_worker in active_workers:
+                            for worker_process, from_worker, worker_function in active_workers:
                                 success, message, results = from_worker.get()
+                                # CODEX CHANGE START: diagnostic mark for when the worker's job actually completes
+                                _diag_log_event(
+                                    self.logger, 'diag_worker_dispatch_complete',
+                                    getattr(self, "_codex_timing_h5file", None),
+                                    device=self.device_name, worker=worker_process, func=worker_function,
+                                )
+                                # CODEX CHANGE END: diagnostic mark for when the worker's job actually completes
                                 if not success:
                                     logger.info('Worker reported exception during job')
                                     now = time.strftime('%a %b %d, %H:%M:%S ',time.localtime())
