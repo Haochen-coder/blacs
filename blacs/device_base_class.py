@@ -815,17 +815,23 @@ class DeviceTab(Tab):
         
         if success:
             if skip_manual:
-                # Update the channel with the final values of the run, but no need to 
+                # Update the channel with the final values of the run, but no need to
                 # grab the QTlock and update the GUI.
+                # CODEX CHANGE START: the comment above already says this loop isn't
+                # supposed to touch the GUI/qtlock -- but every call below was passing
+                # update_gui=True, which does both. Testing update_gui=False here
+                # (matching the stated intent) to measure how much of the per-shot
+                # repaint cost comes specifically from this loop.
                 for channel, value in self._final_values.items():
                     if channel in self._AO:
-                        self._AO[channel].set_value(value,program=False,update_gui=True)
+                        self._AO[channel].set_value(value,program=False,update_gui=False)
                     elif channel in self._DO:
-                        self._DO[channel].set_value(value,program=False,update_gui=True)
+                        self._DO[channel].set_value(value,program=False,update_gui=False)
                     elif channel in self._image:
-                        self._image[channel].set_value(value,program=False,update_gui=True)
+                        self._image[channel].set_value(value,program=False,update_gui=False)
                     elif channel in self._DDS:
-                        self._DDS[channel].set_value(value,program=False,update_gui=True)
+                        self._DDS[channel].set_value(value,program=False,update_gui=False)
+                # CODEX CHANGE END
 
                 # Do not transition_to_manual, continue state machine flow from
                 # the MODE_POST_EXP state
