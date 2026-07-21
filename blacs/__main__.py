@@ -40,6 +40,16 @@ from pathlib import Path
 import platform
 WINDOWS = platform.system() == 'Windows'
 
+# CODEX CHANGE START: diagnostic test of the Windows scheduler-tick hypothesis.
+# Default Windows timer/scheduler granularity is ~15.6ms; requesting 1ms
+# resolution is the standard fix low-latency Windows apps (audio/games) use
+# to reduce cross-thread/cross-process wakeup latency. System-wide effect
+# while this process is running; Windows reverts it automatically on exit.
+if WINDOWS:
+    import ctypes
+    ctypes.windll.winmm.timeBeginPeriod(1)
+# CODEX CHANGE END
+
 # No splash update for Qt - the splash code has already imported it:
 import qtutils
 from qtutils import *
