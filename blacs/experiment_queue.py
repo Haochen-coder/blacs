@@ -830,7 +830,12 @@ class QueueManager(object):
                 ##########################################################################################################################################
             
                 # Get front panel data, but don't save it to the h5 file until the experiment ends:
+                # CODEX CHANGE START: diagnostic bracket for the get_save_data() inmain() call
+                from blacs.codex_timing import log_event
+                log_event(self._logger, 'diag_get_save_data_start', path)
                 states,tab_positions,window_data,plugin_data = self.BLACS.front_panel_settings.get_save_data()
+                log_event(self._logger, 'diag_get_save_data_end', path)
+                # CODEX CHANGE END: diagnostic bracket for the get_save_data() inmain() call
                 # self.set_status("Running (program time: %.3fs)..."%(time.time() - start_time), path)
                     
                 # A Queue for event-based notification of when the experiment has finished.
@@ -962,27 +967,38 @@ class QueueManager(object):
             ##########################################################################################################################################
             # start new try/except block here                   
             try:
+                # CODEX CHANGE START: diagnostic bracket for the per-shot H5 write
+                from blacs.codex_timing import log_event
+                log_event(self._logger, 'diag_h5_write_start', path)
                 with h5py.File(path,'r+') as hdf5_file:
                     self.BLACS.front_panel_settings.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=False, save_queue_data=False)
 
                     data_group = hdf5_file['/'].create_group('data')
                     # stamp with the run time of the experiment
                     hdf5_file.attrs['run time'] = run_time.strftime('%Y%m%dT%H%M%S.%f')
-                
+                log_event(self._logger, 'diag_h5_write_end', path)
+                # CODEX CHANGE END: diagnostic bracket for the per-shot H5 write
+
+                # CODEX CHANGE START: diagnostic bracket for has_next_file()
+                log_event(self._logger, 'diag_has_next_file_start', path)
                 # check if there is another file in the queue already
                 queued_experiments = True
                 try:
                     queued_experiments = self.has_next_file()
                 except Exception:
                     pass
+                log_event(self._logger, 'diag_has_next_file_end', path)
+                # CODEX CHANGE END: diagnostic bracket for has_next_file()
 
                 error_condition = False
                 response_list = {}
                 # Keep executing post_experiment state of each tab and waiting on them until
                 # they are all done or have all errored/restarted/failed. If one fails, we
                 # still have to transition the rest to manual mode:
-                # After the post_experiment state has been executed, implicitly transition to 
-                # manual below if necessary 
+                # After the post_experiment state has been executed, implicitly transition to
+                # manual below if necessary
+                # CODEX CHANGE START: diagnostic bracket for post_experiment dispatch + wait
+                log_event(self._logger, 'diag_post_experiment_dispatch_start', path)
                 while stop_groups:
                     transition_list = {}
                     # Transition the next group to manual mode:
@@ -1029,8 +1045,10 @@ class QueueManager(object):
                         tab = devices_in_use[name]
                         inmain(tab.disconnect_restart_receiver, restart_function)
                         del transition_list[name]
-                    
-                if error_condition:                
+                log_event(self._logger, 'diag_post_experiment_dispatch_end', path)
+                # CODEX CHANGE END: diagnostic bracket for post_experiment dispatch + wait
+
+                if error_condition:
                     self.set_status("Error in transtion to manual\nQueue Paused")
                                        
             except Exception:
