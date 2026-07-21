@@ -797,6 +797,14 @@ class Tab(object):
                 args,kwargs = data
                 logger.debug('Processing event %s' % func.__name__)
                 self.state = '%s (GUI)'%func.__name__
+                # CODEX CHANGE START: diagnostic mark for when Tab.mainloop dequeues a state
+                from blacs.codex_timing import log_event as _diag_log_event
+                _diag_log_event(
+                    self.logger, 'diag_tab_mainloop_dequeued',
+                    getattr(self, "_codex_timing_h5file", None),
+                    device=self.device_name, func=func.__name__,
+                )
+                # CODEX CHANGE END: diagnostic mark for when Tab.mainloop dequeues a state
                 generator = func(self, *args, **kwargs)
                 # Process any work that was queued up:
                 # We only communicate with the worker if work has been queued up through the yield command.
@@ -859,11 +867,24 @@ class Tab(object):
                                 # Send the command to the worker
                                 to_worker = workers[worker_process][1]
                                 from_worker = workers[worker_process][2]
+                                # CODEX CHANGE START: diagnostic bracket for the Tab.mainloop -> worker IPC handoff
+                                from blacs.codex_timing import log_event as _diag_log_event
+                                _diag_log_event(
+                                    self.logger, 'diag_worker_dispatch_send',
+                                    getattr(self, "_codex_timing_h5file", None),
+                                    device=self.device_name, worker=worker_process, func=worker_function,
+                                )
                                 to_worker.put(worker_arg_list)
                                 self.state = '%s (%s)'%(worker_function,worker_process)
-                                
+
                                 logger.debug('Waiting for worker to acknowledge job request')
                                 success, message, results = from_worker.get()
+                                _diag_log_event(
+                                    self.logger, 'diag_worker_dispatch_ack',
+                                    getattr(self, "_codex_timing_h5file", None),
+                                    device=self.device_name, worker=worker_process, func=worker_function,
+                                )
+                                # CODEX CHANGE END: diagnostic bracket for the Tab.mainloop -> worker IPC handoff
                                 if not success:
                                     logger.info('Worker reported failure to start job')
                                     raise Exception(message)
