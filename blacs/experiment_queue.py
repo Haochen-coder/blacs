@@ -117,8 +117,13 @@ class QueueManager(object):
         self._logger = logging.getLogger('BLACS.QueueManager')
 
         # CODEX CHANGE START: track whether Qt repainting is currently
-        # suppressed on the main window (see _set_gui_updates_enabled).
+        # suppressed on the main window (see _set_gui_updates_enabled), and
+        # allow a bounded-rate "pulse" of live repaints during an otherwise
+        # suppressed run (see _maybe_pulse_gui_refresh) instead of freezing
+        # the UI completely for the whole run.
         self._gui_updates_disabled = False
+        self._gui_refresh_interval = float(os.environ.get('BLACS_GUI_REFRESH_INTERVAL_S', '0.5') or 0.5)
+        self._last_gui_refresh_time = 0.0
         # CODEX CHANGE END
 
         # Create listview model
@@ -532,6 +537,29 @@ class QueueManager(object):
         log_event(self._logger, 'gui_updates_enabled' if enabled else 'gui_updates_disabled')
         # CODEX CHANGE END
 
+    def _maybe_pulse_gui_refresh(self):
+        """Allow one bounded-rate live repaint even while otherwise suppressed.
+
+        Keeps a visible refresh rate (default every BLACS_GUI_REFRESH_INTERVAL_S
+        seconds, 0.5 s) during a continuous run instead of fully freezing the
+        UI, while still skipping the large majority of individual per-shot
+        repaints that make the fully-suppressed mode fast.
+        """
+        # CODEX CHANGE START: bounded-rate refresh pulse.
+        if not self._gui_updates_disabled:
+            return
+        now = time.time()
+        if now - self._last_gui_refresh_time < self._gui_refresh_interval:
+            return
+        from blacs.codex_timing import log_event
+
+        inmain(self._ui.setUpdatesEnabled, True)
+        inmain(self._ui.repaint)
+        inmain(self._ui.setUpdatesEnabled, False)
+        self._last_gui_refresh_time = now
+        log_event(self._logger, 'gui_refresh_pulse')
+        # CODEX CHANGE END
+
     def manage(self):
         logger = logging.getLogger('BLACS.queue_manager.thread')
         process_tree.zlock_client.set_thread_name('queue_manager') 
@@ -869,6 +897,9 @@ class QueueManager(object):
                     continue                
                 
                 logger.info('Run complete')
+                # CODEX CHANGE START: bounded-rate GUI refresh, once per shot.
+                self._maybe_pulse_gui_refresh()
+                # CODEX CHANGE END
                 # self.set_status("Saving data...", path)
             # End try/except block here
             except Exception:
