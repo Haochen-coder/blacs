@@ -496,8 +496,15 @@ class QueueManager(object):
             
     @inmain_decorator(wait_for_return=True)
     def get_next_file(self):
-        return str(self._model.takeRow(0)[0].text())
-    
+        # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+        from blacs.codex_timing import log_event
+
+        log_event(self._logger, 'queue_get_next_file_start')
+        result = str(self._model.takeRow(0)[0].text())
+        log_event(self._logger, 'queue_get_next_file_end', result)
+        return result
+        # CODEX CHANGE END: rearm/requeue breakdown instrumentation
+
     @inmain_decorator(wait_for_return=True)
     def has_next_file(self):
         return self._model.rowCount() > 0
@@ -640,6 +647,11 @@ class QueueManager(object):
                 path = self.get_next_file()
                 self.set_status('Preparing shot...', path)
                 logger.info('Got a file: %s'%path)
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                from blacs.codex_timing import log_event
+
+                log_event(self._logger, 'queue_shot_iteration_start', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 # CODEX CHANGE START: disable GUI repainting while actively
                 # burning through queued shots.
                 self._set_gui_updates_enabled(False)
@@ -962,17 +974,42 @@ class QueueManager(object):
             ##########################################################################################################################################
             # start new try/except block here                   
             try:
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                from blacs.codex_timing import log_event
+
+                log_event(self._logger, 'queue_result_h5_start', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 with h5py.File(path,'r+') as hdf5_file:
+                    # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                    log_event(self._logger, 'queue_front_panel_store_start', path)
+                    # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                     self.BLACS.front_panel_settings.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=False, save_queue_data=False)
+                    # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                    log_event(self._logger, 'queue_front_panel_store_end', path)
+                    # CODEX CHANGE END: rearm/requeue breakdown instrumentation
 
                     data_group = hdf5_file['/'].create_group('data')
                     # stamp with the run time of the experiment
                     hdf5_file.attrs['run time'] = run_time.strftime('%Y%m%dT%H%M%S.%f')
-                
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(self._logger, 'queue_result_h5_end', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
+
                 # check if there is another file in the queue already
                 queued_experiments = True
                 try:
+                    # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                    log_event(self._logger, 'queue_has_next_start', path)
+                    # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                     queued_experiments = self.has_next_file()
+                    # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                    log_event(
+                        self._logger,
+                        'queue_has_next_end',
+                        path,
+                        has_next=queued_experiments,
+                    )
+                    # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 except Exception:
                     pass
 
@@ -981,8 +1018,11 @@ class QueueManager(object):
                 # Keep executing post_experiment state of each tab and waiting on them until
                 # they are all done or have all errored/restarted/failed. If one fails, we
                 # still have to transition the rest to manual mode:
-                # After the post_experiment state has been executed, implicitly transition to 
-                # manual below if necessary 
+                # After the post_experiment state has been executed, implicitly transition to
+                # manual below if necessary
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(self._logger, 'queue_post_experiment_dispatch_start', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 while stop_groups:
                     transition_list = {}
                     # Transition the next group to manual mode:
@@ -1030,9 +1070,17 @@ class QueueManager(object):
                         inmain(tab.disconnect_restart_receiver, restart_function)
                         del transition_list[name]
                     
-                if error_condition:                
+                if error_condition:
                     self.set_status("Error in transtion to manual\nQueue Paused")
-                                       
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(
+                    self._logger,
+                    'queue_post_experiment_dispatch_end',
+                    path,
+                    error_condition=error_condition,
+                )
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
+
             except Exception:
                 error_condition = True
                 logger.exception("Error in queue manager execution. Queue paused.")
@@ -1081,16 +1129,25 @@ class QueueManager(object):
 
             # Submit to the analysis server
             if send_to_analysis:
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(self._logger, 'queue_analysis_submit_start', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 self.BLACS.analysis_submission.get_queue().put(['file', path])
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(self._logger, 'queue_analysis_submit_end', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
 
             ##########################################################################################################################################
             #                                                        Plugin callbacks                                                                #
-            ########################################################################################################################################## 
+            ##########################################################################################################################################
             for callback in plugins.get_callbacks('shot_complete'):
                 try:
                     callback(path)
                 except Exception:
                     logger.exception("Plugin callback raised an exception")
+            # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+            log_event(self._logger, 'queue_shot_iteration_end', path)
+            # CODEX CHANGE END: rearm/requeue breakdown instrumentation
 
             ##########################################################################################################################################
             #                                                        Repeat Experiment?                                                              #
