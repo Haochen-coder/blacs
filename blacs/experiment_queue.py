@@ -459,7 +459,13 @@ class QueueManager(object):
         objects. Used only to decide whether the expensive full check can be
         skipped; the full check itself is unchanged and is always what
         actually gets asked "does this match?" on a cache miss."""
+        # CODEX CHANGE START: diag_submission_breakdown -- split open from read
+        log_event(self._logger, 'queue_fastpath_h5_open_start', h5_filepath)
+        # CODEX CHANGE END: diag_submission_breakdown
         with h5py.File(h5_filepath, 'r') as hdf5_file:
+            # CODEX CHANGE START: diag_submission_breakdown -- split open from read
+            log_event(self._logger, 'queue_fastpath_h5_open_end', h5_filepath)
+            # CODEX CHANGE END: diag_submission_breakdown
             dataset = hdf5_file['connection table']
             # NOTE: this dataset has an object-typed (vlen string) field, so
             # .tobytes() would serialise Python object pointers, not string
@@ -467,6 +473,9 @@ class QueueManager(object):
             # never compare equal. Keep the actual structured array and
             # compare it with np.array_equal (content-based) instead.
             raw_table = dataset[:]
+            # CODEX CHANGE START: diag_submission_breakdown -- split open from read
+            log_event(self._logger, 'queue_fastpath_dataset_read_end', h5_filepath)
+            # CODEX CHANGE END: diag_submission_breakdown
             try:
                 master_pseudoclock = _ensure_str(dataset.attrs['master_pseudoclock'])
             except KeyError:
