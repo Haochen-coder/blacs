@@ -327,8 +327,16 @@ class FrontPanelSettings(object):
                 # save connection table, save front panel                    
                 self.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=True)
     
-    @inmain_decorator(wait_for_return=True)
+    # CODEX CHANGE START: diagnostic test -- this function only touches h5py/numpy
+    # on already-captured plain data (tab_data/notebook_data/window_data/plugin_data
+    # are snapshots returned by get_save_data(), not live Qt widgets), so it does not
+    # need to run on the Qt main thread. h5py's own thread-safety is handled
+    # separately by labscript_utils.h5_lock. Removing this forces the whole H5 write
+    # to run on the calling (QueueManager) thread instead of contending with the
+    # main thread's paint/event queue.
+    # @inmain_decorator(wait_for_return=True)
     def store_front_panel_in_h5(self, hdf5_file,tab_data,notebook_data,window_data,plugin_data,save_conn_table=False,save_queue_data=True):
+        # CODEX CHANGE END
         if save_conn_table:
             if 'connection table' in hdf5_file:
                 del hdf5_file['connection table']
