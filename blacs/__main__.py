@@ -74,8 +74,18 @@ process_tree.zlock_client.set_process_name('BLACS')
 
 
 # Setup logging
-logger = setup_logging('BLACS')
+import logging as _diag_logging_module
+# CODEX CHANGE START: diagnostic test -- setup_logging()'s network (zlog)
+# handler defaults to DEBUG level, meaning every logger.debug() call anywhere
+# in BLACS (there are many, on every Tab.mainloop dispatch) triggers
+# Handler.acquire()/emit()/zmq socket-send through ONE handler instance shared
+# (and lock-serialized) across every thread. Raising it to INFO skips
+# acquire()/emit() entirely for those (the level check happens in
+# Logger.callHandlers() before handle() is invoked), while our own diagnostic
+# log_event() calls (logger.info()) still go through untouched.
+logger = setup_logging('BLACS', log_level=_diag_logging_module.INFO)
 labscript_utils.excepthook.set_logger(logger)
+# CODEX CHANGE END
 
 logger.info(f'Python version {sys.version}')
 logger.info(f'Platform: {sys.platform}')
