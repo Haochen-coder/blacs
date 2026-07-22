@@ -308,7 +308,7 @@ class Tab(object):
         self.qt_mainloop_instantiated = False
 
         # Launch the mainloop
-        self._mainloop_thread = threading.Thread(target = self.mainloop)
+        self._mainloop_thread = threading.Thread(target = self.mainloop, name='Tab.mainloop.%s' % self.device_name)
         self._mainloop_thread.daemon = True
         self._mainloop_thread.start()
                 

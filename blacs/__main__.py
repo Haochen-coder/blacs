@@ -780,6 +780,11 @@ if __name__ == '__main__':
     logger.info('BLACS instantiated')
     splash.hide()
 
+    # CODEX CHANGE START: diagnostic statistical thread profiler
+    import blacs.codex_profiler
+    blacs.codex_profiler.start()
+    # CODEX CHANGE END
+
     def execute_program():
         qapplication.exec_()
 
