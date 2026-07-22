@@ -158,8 +158,18 @@ class QueueManager(object):
         # CODEX CHANGE END: performance cache A/B diagnostics
         # CODEX CHANGE END: performance_hack branch
         
-        self._logger = logging.getLogger('BLACS.QueueManager')   
-        
+        self._logger = logging.getLogger('BLACS.QueueManager')
+
+        # CODEX CHANGE START: track whether Qt repainting is currently
+        # suppressed on the main window (see _set_gui_updates_enabled), and
+        # allow a bounded-rate "pulse" of live repaints during an otherwise
+        # suppressed run (see _maybe_pulse_gui_refresh) instead of freezing
+        # the UI completely for the whole run.
+        self._gui_updates_disabled = False
+        self._gui_refresh_interval = float(os.environ.get('BLACS_GUI_REFRESH_INTERVAL_S', '0.5') or 0.5)
+        self._last_gui_refresh_time = 0.0
+        # CODEX CHANGE END
+
         # Create listview model
         self._model = QStandardItemModel()
         self._create_headers()
@@ -838,8 +848,52 @@ class QueueManager(object):
         return device_list[name].error_message
        
      
+    def _set_gui_updates_enabled(self, enabled):
+        """Suppress or restore Qt repainting of the main window.
+
+        Disabling repaint while shots are running back-to-back removes a
+        large, real GUI-thread cost (front-panel/status-icon repainting
+        competes with the Tab state-machine for the same Qt event loop);
+        re-enabling on pause/idle keeps the UI live and responsive whenever
+        the queue isn't actively burning through shots.
+        """
+        # CODEX CHANGE START: production version of the setUpdatesEnabled
+        # experiment -- toggles instead of permanently disabling, so the UI
+        # stays usable.
+        if enabled == (not self._gui_updates_disabled):
+            return
+        from blacs.codex_timing import log_event
+
+        inmain(self._ui.setUpdatesEnabled, enabled)
+        self._gui_updates_disabled = not enabled
+        log_event(self._logger, 'gui_updates_enabled' if enabled else 'gui_updates_disabled')
+        # CODEX CHANGE END
+
+    def _maybe_pulse_gui_refresh(self):
+        """Allow one bounded-rate live repaint even while otherwise suppressed.
+
+        Keeps a visible refresh rate (default every BLACS_GUI_REFRESH_INTERVAL_S
+        seconds, 0.5 s) during a continuous run instead of fully freezing the
+        UI, while still skipping the large majority of individual per-shot
+        repaints that make the fully-suppressed mode fast.
+        """
+        # CODEX CHANGE START: bounded-rate refresh pulse.
+        if not self._gui_updates_disabled:
+            return
+        now = time.time()
+        if now - self._last_gui_refresh_time < self._gui_refresh_interval:
+            return
+        from blacs.codex_timing import log_event
+
+        inmain(self._ui.setUpdatesEnabled, True)
+        inmain(self._ui.repaint)
+        inmain(self._ui.setUpdatesEnabled, False)
+        self._last_gui_refresh_time = now
+        log_event(self._logger, 'gui_refresh_pulse')
+        # CODEX CHANGE END
+
     def manage(self):
-        logger = logging.getLogger('BLACS.queue_manager.thread')  
+        logger = logging.getLogger('BLACS.queue_manager.thread')
         process_tree.zlock_client.set_thread_name('queue_manager') 
         # While the program is running!
         logger.info('starting')
@@ -863,6 +917,9 @@ class QueueManager(object):
         while self.manager_running:
             # If the pause button is pushed in, sleep
             if self.manager_paused:
+                # CODEX CHANGE START: re-enable GUI repainting while paused.
+                self._set_gui_updates_enabled(True)
+                # CODEX CHANGE END
                 # If there are experiments still in the queue, BLACs tabs will not have transition_to_manual
                 # upon toggling the pause button
                 # Transition all the devices still in MODE_POST_EXP to manual mode so the user can regain control
@@ -923,8 +980,15 @@ class QueueManager(object):
                     cache_enabled=self._performance_cache_enabled,
                 )
                 # CODEX CHANGE END: performance cache A/B diagnostics
+                # CODEX CHANGE START: disable GUI repainting while actively
+                # burning through queued shots.
+                self._set_gui_updates_enabled(False)
+                # CODEX CHANGE END
             except Exception:
                 # If no files, sleep for 1s,
+                # CODEX CHANGE START: re-enable GUI repainting -- genuinely idle.
+                self._set_gui_updates_enabled(True)
+                # CODEX CHANGE END
                 self.set_status("Idle")
                 time.sleep(1)
                 continue
@@ -1211,6 +1275,9 @@ class QueueManager(object):
                     continue                
                 
                 logger.info('Run complete')
+                # CODEX CHANGE START: bounded-rate GUI refresh, once per shot.
+                self._maybe_pulse_gui_refresh()
+                # CODEX CHANGE END
                 # self.set_status("Saving data...", path)
             # End try/except block here
             except Exception:
