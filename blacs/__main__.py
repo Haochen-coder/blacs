@@ -40,6 +40,19 @@ from pathlib import Path
 import platform
 WINDOWS = platform.system() == 'Windows'
 
+# CODEX CHANGE START: diagnostic test of the "OS scheduling starvation" hypothesis.
+# Raise this process's scheduling priority so its threads (main/GUI thread and
+# every Tab.mainloop thread) get preferential CPU time versus other processes
+# on the machine. Tests whether the GUI-thread/Tab.mainloop contention we
+# measured is alleviated by more generous OS scheduling, or whether it persists
+# regardless (which would point to GIL/Qt single-thread serialization instead,
+# not raw CPU/scheduling starvation).
+if WINDOWS:
+    import ctypes
+    HIGH_PRIORITY_CLASS = 0x00000080
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), HIGH_PRIORITY_CLASS)
+# CODEX CHANGE END
+
 # No splash update for Qt - the splash code has already imported it:
 import qtutils
 from qtutils import *
