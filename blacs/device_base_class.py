@@ -25,7 +25,7 @@ from qtutils.qt.QtWidgets import *
 import labscript_utils.excepthook
 from qtutils import UiLoader
 
-from qtutils import inmain, inmain_decorator, qtlock
+from qtutils import inmain, inmain_later, inmain_decorator, qtlock
 
 try:
     from blacs import BLACS_DIR
@@ -691,8 +691,14 @@ class DeviceTab(Tab):
         else:
             if self._supports_smart_programming:
                 self.force_full_buffered_reprogram = False
-                with qtlock:
-                    self._ui.button_clear_smart_programming.setEnabled(True)
+                # CODEX CHANGE START: don't block/freeze the Qt mainloop every shot
+                # just to re-enable a button. The old `with qtlock:` blocks this
+                # thread until the *entire* Qt event loop is idle and frozen, which
+                # queues behind any pending paint events -- expensive and pointless
+                # for a plain, non-urgent widget-enable. inmain_later() posts the
+                # call and returns immediately without waiting or freezing anything.
+                inmain_later(self._ui.button_clear_smart_programming.setEnabled, True)
+                # CODEX CHANGE END
             # Tell the queue manager that we're done:
             self.mode = MODE_BUFFERED
             notify_queue.put([self.device_name,'success'])
