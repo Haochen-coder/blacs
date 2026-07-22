@@ -678,12 +678,19 @@ class DeviceTab(Tab):
             transitioned_called.append(worker)
             tasks.append(self.queue_work(worker,'_transition_to_buffered',self.device_name,h5_file,front_panel_values,self.force_full_buffered_reprogram))
         raw_results = yield(tasks, True)
+        # CODEX CHANGE START: fine-grained bracket for the generator-resume path
+        from blacs.codex_timing import log_event as _diag_log_event2
+        _diag_log_event2(self.logger, 'diag_resume_entered', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
+        # CODEX CHANGE END
         res = {}
         for res in raw_results:
             if res == None:
                 self._final_values = None
                 break
             self._final_values.update(res)
+        # CODEX CHANGE START: fine-grained bracket for the generator-resume path
+        _diag_log_event2(self.logger, 'diag_after_results_loop', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
+        # CODEX CHANGE END
         # If we get None back, then the worker process did not finish properly
         if self._final_values is None:
             notify_queue.put([self.device_name,'fail'])
@@ -691,10 +698,17 @@ class DeviceTab(Tab):
         else:
             if self._supports_smart_programming:
                 self.force_full_buffered_reprogram = False
+                # CODEX CHANGE START: fine-grained bracket for the qtlock button-enable call
+                _diag_log_event2(self.logger, 'diag_before_button_enable', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
                 with qtlock:
                     self._ui.button_clear_smart_programming.setEnabled(True)
+                _diag_log_event2(self.logger, 'diag_after_button_enable', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
+                # CODEX CHANGE END
             # Tell the queue manager that we're done:
             self.mode = MODE_BUFFERED
+            # CODEX CHANGE START: fine-grained bracket for the generator-resume path
+            _diag_log_event2(self.logger, 'diag_before_notify_success', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
+            # CODEX CHANGE END
             notify_queue.put([self.device_name,'success'])
        
     @define_state(MODE_TRANSITION_TO_BUFFERED,False)

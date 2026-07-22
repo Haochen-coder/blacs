@@ -919,8 +919,20 @@ class Tab(object):
 
                             # Send the results back to the GUI function
                             logger.debug('returning worker results to function %s' % func.__name__)
+                            # CODEX CHANGE START: diagnostic bracket for the self.state assignment (inmain call)
+                            _diag_log_event(
+                                self.logger, 'diag_pre_state_assign',
+                                getattr(self, "_codex_timing_h5file", None),
+                                device=self.device_name, func=func.__name__,
+                            )
                             self.state = '%s (GUI)'%func.__name__
-                            
+                            _diag_log_event(
+                                self.logger, 'diag_pre_generator_send',
+                                getattr(self, "_codex_timing_h5file", None),
+                                device=self.device_name, func=func.__name__,
+                            )
+                            # CODEX CHANGE END: diagnostic bracket for the self.state assignment (inmain call)
+
                             if old_worker_flow:
                                 next_yield = generator.send(results_send_list[0])
                             else:
