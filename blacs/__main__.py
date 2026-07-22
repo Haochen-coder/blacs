@@ -704,6 +704,10 @@ class BLACS(object):
 
 class ExperimentServer(ZMQServer):
     def handler(self, h5_filepath):
+        # CODEX CHANGE START: diag_submission_breakdown
+        from blacs.codex_timing import log_event
+        log_event(logger, 'submit_handler_entry', h5_filepath)
+        # CODEX CHANGE END: diag_submission_breakdown
         print(h5_filepath)
         message = self.process(h5_filepath)
         logger.info('Request handler: %s ' % message.strip())
@@ -711,11 +715,19 @@ class ExperimentServer(ZMQServer):
 
     @inmain_decorator(wait_for_return=True)
     def process(self,h5_filepath):
+        # CODEX CHANGE START: diag_submission_breakdown
+        from blacs.codex_timing import log_event
+        log_event(logger, 'submit_process_main_thread_entry', h5_filepath)
+        # CODEX CHANGE END: diag_submission_breakdown
         # Convert path to local slashes and shared drive prefix:
         logger.info('received filepath: %s'%h5_filepath)
         h5_filepath = labscript_utils.shared_drive.path_to_local(h5_filepath)
         logger.info('local filepath: %s'%h5_filepath)
-        return app.queue.process_request(h5_filepath)
+        result = app.queue.process_request(h5_filepath)
+        # CODEX CHANGE START: diag_submission_breakdown
+        log_event(logger, 'submit_process_main_thread_exit', h5_filepath)
+        # CODEX CHANGE END: diag_submission_breakdown
+        return result
 
 
 if __name__ == '__main__':

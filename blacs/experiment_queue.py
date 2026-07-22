@@ -471,6 +471,9 @@ class QueueManager(object):
             )
             # CODEX CHANGE END: performance cache A/B diagnostics
             return "H5 file not accessible to Control PC\n"
+        # CODEX CHANGE START: diag_submission_breakdown -- split parse from compare
+        log_event(self._logger, 'queue_connection_table_parsed', h5_filepath)
+        # CODEX CHANGE END: diag_submission_breakdown
         result,error = inmain(self.BLACS.connection_table.compare_to,new_conn)
         # CODEX CHANGE START: performance cache A/B diagnostics
         log_event(
