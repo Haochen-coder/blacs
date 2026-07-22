@@ -308,7 +308,9 @@ class Tab(object):
         self.qt_mainloop_instantiated = False
 
         # Launch the mainloop
-        self._mainloop_thread = threading.Thread(target = self.mainloop)
+        # CODEX CHANGE START: name the thread so diagnostic profiling can attribute samples to it
+        self._mainloop_thread = threading.Thread(target = self.mainloop, name='Tab.mainloop.%s' % self.device_name)
+        # CODEX CHANGE END
         self._mainloop_thread.daemon = True
         self._mainloop_thread.start()
                 
