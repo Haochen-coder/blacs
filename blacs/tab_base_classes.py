@@ -422,7 +422,7 @@ class Tab(object):
             else:
                 self._tab_icon = self.ICON_BUSY
         self.set_tab_icon_and_colour()
-    
+
     @inmain_decorator(True)
     def set_tab_icon_and_colour(self):
         """Set the tab icon and the colour of its text to the values of
@@ -431,7 +431,23 @@ class Tab(object):
             return
         self.notebook = self._ui.parentWidget().parentWidget()
         if self.notebook is not None:
-            currentpage = self.notebook.indexOf(self._ui)
+            # CODEX CHANGE START: avoid notebook.indexOf()'s O(n) search on every
+            # call (this function runs on every state-machine transition). widget()
+            # is an O(1) index lookup, so use it to cheaply check whether the
+            # cached index is still valid (e.g. survives a drag-and-drop tab
+            # reorder) before falling back to the real search.
+            cached_index = getattr(self, '_cached_tab_index', None)
+            if (
+                cached_index is not None
+                and getattr(self, '_cached_tab_notebook', None) is self.notebook
+                and self.notebook.widget(cached_index) is self._ui
+            ):
+                currentpage = cached_index
+            else:
+                currentpage = self.notebook.indexOf(self._ui)
+                self._cached_tab_index = currentpage
+                self._cached_tab_notebook = self.notebook
+            # CODEX CHANGE END
             if currentpage == -1:
                 # shutting down:
                 return
