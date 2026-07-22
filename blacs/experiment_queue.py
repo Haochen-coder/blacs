@@ -34,6 +34,7 @@ import labscript_utils.h5_lock, h5py
 from qtutils import *
 
 from labscript_utils.qtwidgets.elide_label import elide_label
+import numpy as np
 from labscript_utils.connections import ConnectionTable, _ensure_str
 import labscript_utils.properties
 
@@ -453,19 +454,37 @@ class QueueManager(object):
     
     # CODEX CHANGE START: diag_submission_breakdown -- connection table cache
     def _read_raw_connection_table(self, h5_filepath):
-        """Cheaply read just the bytes the full ConnectionTable parse and
+        """Cheaply read just the data the full ConnectionTable parse and
         compare_to() are a pure function of, without building any Connection
         objects. Used only to decide whether the expensive full check can be
         skipped; the full check itself is unchanged and is always what
         actually gets asked "does this match?" on a cache miss."""
         with h5py.File(h5_filepath, 'r') as hdf5_file:
             dataset = hdf5_file['connection table']
-            raw_table = dataset[:].tobytes()
+            # NOTE: this dataset has an object-typed (vlen string) field, so
+            # .tobytes() would serialise Python object pointers, not string
+            # content -- two logically-identical tables would then almost
+            # never compare equal. Keep the actual structured array and
+            # compare it with np.array_equal (content-based) instead.
+            raw_table = dataset[:]
             try:
                 master_pseudoclock = _ensure_str(dataset.attrs['master_pseudoclock'])
             except KeyError:
                 master_pseudoclock = None
         return (raw_table, master_pseudoclock)
+
+    def _raw_connection_tables_equal(self, a, b):
+        """Content-based equality for the (raw_table, master_pseudoclock)
+        tuples returned by _read_raw_connection_table."""
+        if a is None or b is None:
+            return False
+        raw_a, pseudo_a = a
+        raw_b, pseudo_b = b
+        if pseudo_a != pseudo_b:
+            return False
+        if raw_a.shape != raw_b.shape or raw_a.dtype != raw_b.dtype:
+            return False
+        return bool(np.array_equal(raw_a, raw_b))
 
     def process_request(self,h5_filepath):
         # CODEX CHANGE START: performance cache A/B diagnostics
@@ -511,7 +530,7 @@ class QueueManager(object):
                 raw_now = self._read_raw_connection_table(h5_filepath)
             except Exception:
                 raw_now = None
-            if raw_now is not None and raw_now == self._verified_connection_table_raw:
+            if self._raw_connection_tables_equal(raw_now, self._verified_connection_table_raw):
                 result, error = True, {}
                 fast_path_hit = True
         log_event(
