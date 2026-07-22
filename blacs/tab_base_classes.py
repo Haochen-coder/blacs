@@ -935,6 +935,12 @@ class Worker(Process):
         self.device_name = device_name
         from labscript_utils.setup_logging import setup_logging
         setup_logging('BLACS')
+        # CODEX CHANGE START: keep CODEX_TIMING diagnostic records out of the
+        # console -- this worker's stdout is captured by zprocess and
+        # rendered in the GUI's OutputBox on the Qt main thread.
+        from blacs.codex_timing import install_no_codex_timing_stdout_filter
+        install_no_codex_timing_stdout_filter(logging.getLogger('BLACS'))
+        # CODEX CHANGE END
         log_name = 'BLACS.%s_%s.worker'%(self.device_name,self.worker_name)
         self.logger = logging.getLogger(log_name)
         self.logger.debug('Starting')
