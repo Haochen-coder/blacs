@@ -176,6 +176,22 @@ class QueueManager(object):
         )
         self._verified_connection_table_raw = None
         # CODEX CHANGE END: diag_submission_breakdown
+
+        # CODEX CHANGE START: diag_submission_breakdown -- GUI throttle during pending
+        # Experiment: the ~20ms/shot "queueing wait" (main thread busy before
+        # picking up a submission's process()) was measured while the test
+        # harness's bulk-preload pause keeps GUI updates explicitly ENABLED
+        # (see manage()'s paused branch) -- i.e. the queue treeview repaints on
+        # every process_request()'s append() the whole time shots are being
+        # bulk-submitted, same mechanism as the OutputBox finding earlier. This
+        # flag lets a diagnostic hook (test_support/sitecustomize.py's preload
+        # hook) keep GUI updates suppressed through that pause instead, to
+        # measure whether it reduces the queueing wait. Off by default --
+        # normal/manual pausing must keep the UI live.
+        self._suppress_gui_during_preload = _environment_flag(
+            'BLACS_THROTTLE_DURING_PRELOAD', default=False
+        )
+        # CODEX CHANGE END: diag_submission_breakdown
         
         self._logger = logging.getLogger('BLACS.QueueManager')
 
@@ -1019,8 +1035,13 @@ class QueueManager(object):
         while self.manager_running:
             # If the pause button is pushed in, sleep
             if self.manager_paused:
-                # CODEX CHANGE START: re-enable GUI repainting while paused.
-                self._set_gui_updates_enabled(True)
+                # CODEX CHANGE START: re-enable GUI repainting while paused --
+                # unless a diagnostic experiment is deliberately keeping it
+                # suppressed through a test-harness bulk-preload pause (see
+                # _suppress_gui_during_preload / BLACS_THROTTLE_DURING_PRELOAD).
+                # A real user pausing the queue should still see a live UI.
+                if not self._suppress_gui_during_preload:
+                    self._set_gui_updates_enabled(True)
                 # CODEX CHANGE END
                 # If there are experiments still in the queue, BLACs tabs will not have transition_to_manual
                 # upon toggling the pause button
