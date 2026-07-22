@@ -76,6 +76,10 @@ process_tree.zlock_client.set_process_name('BLACS')
 # Setup logging
 logger = setup_logging('BLACS')
 labscript_utils.excepthook.set_logger(logger)
+# CODEX CHANGE START: keep CODEX_TIMING diagnostic records out of the console
+from blacs.codex_timing import install_no_codex_timing_stdout_filter
+install_no_codex_timing_stdout_filter(logger)
+# CODEX CHANGE END
 
 logger.info(f'Python version {sys.version}')
 logger.info(f'Platform: {sys.platform}')
