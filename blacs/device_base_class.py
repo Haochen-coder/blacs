@@ -834,17 +834,28 @@ class DeviceTab(Tab):
         
         if success:
             if skip_manual:
-                # Update the channel with the final values of the run, but no need to 
+                # Update the channel with the final values of the run, but no need to
                 # grab the QTlock and update the GUI.
-                for channel, value in self._final_values.items():
-                    if channel in self._AO:
-                        self._AO[channel].set_value(value,program=False,update_gui=True)
-                    elif channel in self._DO:
-                        self._DO[channel].set_value(value,program=False,update_gui=True)
-                    elif channel in self._image:
-                        self._image[channel].set_value(value,program=False,update_gui=True)
-                    elif channel in self._DDS:
-                        self._DDS[channel].set_value(value,program=False,update_gui=True)
+                # CODEX CHANGE START: diagnostic test -- qtlock is re-entrant (see
+                # qtutils.locking.QtLock), so acquiring it once here makes every
+                # per-channel set_value()'s own internal `with qtlock:` a cheap
+                # no-op instead of a separate mainloop-freeze round trip. Tests
+                # whether the *number* of qtlock crossings (not their individual
+                # cost) is what matters under GUI contention.
+                from blacs.codex_timing import log_event as _diag_log_event3
+                _diag_log_event3(self.logger, 'diag_skip_manual_loop_start', getattr(self, "_codex_timing_h5file", None), device=self.device_name, n_channels=len(self._final_values))
+                with qtlock:
+                    for channel, value in self._final_values.items():
+                        if channel in self._AO:
+                            self._AO[channel].set_value(value,program=False,update_gui=True)
+                        elif channel in self._DO:
+                            self._DO[channel].set_value(value,program=False,update_gui=True)
+                        elif channel in self._image:
+                            self._image[channel].set_value(value,program=False,update_gui=True)
+                        elif channel in self._DDS:
+                            self._DDS[channel].set_value(value,program=False,update_gui=True)
+                _diag_log_event3(self.logger, 'diag_skip_manual_loop_end', getattr(self, "_codex_timing_h5file", None), device=self.device_name)
+                # CODEX CHANGE END
 
                 # Do not transition_to_manual, continue state machine flow from
                 # the MODE_POST_EXP state
