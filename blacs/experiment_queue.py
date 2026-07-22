@@ -34,7 +34,7 @@ import labscript_utils.h5_lock, h5py
 from qtutils import *
 
 from labscript_utils.qtwidgets.elide_label import elide_label
-from labscript_utils.connections import ConnectionTable
+from labscript_utils.connections import ConnectionTable, _ensure_str
 import labscript_utils.properties
 
 from blacs.tab_base_classes import MODE_MANUAL, MODE_TRANSITION_TO_BUFFERED, MODE_TRANSITION_TO_MANUAL, MODE_BUFFERED, MODE_POST_EXP, MODE_TRANSITION_TO_POST_EXP  
@@ -157,6 +157,24 @@ class QueueManager(object):
         self._diagnostic_preload_received = 0
         # CODEX CHANGE END: performance cache A/B diagnostics
         # CODEX CHANGE END: performance_hack branch
+
+        # CODEX CHANGE START: diag_submission_breakdown -- connection table cache
+        # Every file in one compiled batch shares the same hardware wiring (the
+        # 'connection table' HDF5 dataset), only shot-specific parameter VALUES
+        # differ elsewhere in the file. Measured cost of re-parsing+re-comparing
+        # it for every submission was ~16.5ms/shot (see
+        # codex_tests/.../submission_breakdown_combined). Cache the raw bytes of
+        # the last connection table that was verified (via the real, full
+        # ConnectionTable()+compare_to() path) to match this BLACS session's
+        # active connection table. On a later submission, do a cheap raw-bytes
+        # read and only take the fast path (skip the parse+compare) on an exact
+        # byte-for-byte match -- any difference, or any error in the fast path,
+        # unconditionally falls back to the full, safe check.
+        self._connection_table_cache_enabled = _environment_flag(
+            'BLACS_CONNECTION_TABLE_CACHE', default=True
+        )
+        self._verified_connection_table_raw = None
+        # CODEX CHANGE END: diag_submission_breakdown
         
         self._logger = logging.getLogger('BLACS.QueueManager')
 
@@ -433,6 +451,22 @@ class QueueManager(object):
         if not self.is_in_queue(h5file):
             self._model.insertRow(0,QStandardItem(h5file))
     
+    # CODEX CHANGE START: diag_submission_breakdown -- connection table cache
+    def _read_raw_connection_table(self, h5_filepath):
+        """Cheaply read just the bytes the full ConnectionTable parse and
+        compare_to() are a pure function of, without building any Connection
+        objects. Used only to decide whether the expensive full check can be
+        skipped; the full check itself is unchanged and is always what
+        actually gets asked "does this match?" on a cache miss."""
+        with h5py.File(h5_filepath, 'r') as hdf5_file:
+            dataset = hdf5_file['connection table']
+            raw_table = dataset[:].tobytes()
+            try:
+                master_pseudoclock = _ensure_str(dataset.attrs['master_pseudoclock'])
+            except KeyError:
+                master_pseudoclock = None
+        return (raw_table, master_pseudoclock)
+
     def process_request(self,h5_filepath):
         # CODEX CHANGE START: performance cache A/B diagnostics
         log_event(
@@ -459,28 +493,65 @@ class QueueManager(object):
         )
         # CODEX CHANGE END: performance cache A/B diagnostics
         # check connection table
-        try:
-            new_conn = ConnectionTable(h5_filepath, logging_prefix='BLACS')
-        except Exception:
-            # CODEX CHANGE START: performance cache A/B diagnostics
-            log_event(
-                self._logger,
-                'queue_connection_table_check_end',
-                h5_filepath,
-                outcome='error',
-            )
-            # CODEX CHANGE END: performance cache A/B diagnostics
-            return "H5 file not accessible to Control PC\n"
-        # CODEX CHANGE START: diag_submission_breakdown -- split parse from compare
-        log_event(self._logger, 'queue_connection_table_parsed', h5_filepath)
+        # CODEX CHANGE START: diag_submission_breakdown -- connection table cache
+        # Fast path: every file in one compiled batch shares the same hardware
+        # wiring, so if this file's raw connection-table bytes are identical to
+        # the last file we fully verified (parsed + compare_to'd) against this
+        # session's active connection table, the result MUST be the same
+        # "match" -- compare_to() and the parse are both pure functions of
+        # these bytes plus the (fixed, session-lifetime) active table. Any
+        # difference, or any error reading the fast-path bytes, unconditionally
+        # falls through to the full, original check below -- this can only
+        # ever make the check take the slow path more than truly necessary,
+        # never skip a check that would have caught a real mismatch.
+        fast_path_hit = False
+        result, error = None, {}
+        if self._connection_table_cache_enabled and self._verified_connection_table_raw is not None:
+            try:
+                raw_now = self._read_raw_connection_table(h5_filepath)
+            except Exception:
+                raw_now = None
+            if raw_now is not None and raw_now == self._verified_connection_table_raw:
+                result, error = True, {}
+                fast_path_hit = True
+        log_event(
+            self._logger,
+            'queue_connection_table_fast_path',
+            h5_filepath,
+            hit=fast_path_hit,
+        )
         # CODEX CHANGE END: diag_submission_breakdown
-        result,error = inmain(self.BLACS.connection_table.compare_to,new_conn)
+        if not fast_path_hit:
+            try:
+                new_conn = ConnectionTable(h5_filepath, logging_prefix='BLACS')
+            except Exception:
+                # CODEX CHANGE START: performance cache A/B diagnostics
+                log_event(
+                    self._logger,
+                    'queue_connection_table_check_end',
+                    h5_filepath,
+                    outcome='error',
+                )
+                # CODEX CHANGE END: performance cache A/B diagnostics
+                return "H5 file not accessible to Control PC\n"
+            # CODEX CHANGE START: diag_submission_breakdown -- split parse from compare
+            log_event(self._logger, 'queue_connection_table_parsed', h5_filepath)
+            # CODEX CHANGE END: diag_submission_breakdown
+            result,error = inmain(self.BLACS.connection_table.compare_to,new_conn)
+            # CODEX CHANGE START: diag_submission_breakdown -- connection table cache
+            if result and self._connection_table_cache_enabled:
+                try:
+                    self._verified_connection_table_raw = self._read_raw_connection_table(h5_filepath)
+                except Exception:
+                    self._verified_connection_table_raw = None
+            # CODEX CHANGE END: diag_submission_breakdown
         # CODEX CHANGE START: performance cache A/B diagnostics
         log_event(
             self._logger,
             'queue_connection_table_check_end',
             h5_filepath,
             outcome='match' if result else 'mismatch',
+            fast_path=fast_path_hit,
         )
         # CODEX CHANGE END: performance cache A/B diagnostics
         if result:
