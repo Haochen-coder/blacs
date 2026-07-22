@@ -400,6 +400,18 @@ class Tab(object):
     def _update_error_and_tab_icon(self):
         """Udate and show the error message for the tab, and update the icon
         and text colour on the tab"""
+        # CODEX CHANGE START: timestamp the moment the MAIN THREAD actually starts
+        # executing this callback (as opposed to when the background thread posted
+        # it) -- this is the only way to split "time spent queued behind other Qt
+        # events" from "time spent actually running this function's own code".
+        import threading as _diag_threading
+        from blacs.codex_timing import log_event as _diag_log_event4
+        _diag_log_event4(
+            self.logger, 'diag_main_thread_entry',
+            getattr(self, "_codex_timing_h5file", None),
+            device=self.device_name, thread=_diag_threading.current_thread().name,
+        )
+        # CODEX CHANGE END
         prefix = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0//EN" "http://www.w3.org/TR/REC-html40/strict.dtd">\n<html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:"MS Shell Dlg 2"; font-size:7.8pt; font-weight:400; font-style:normal;">'
         suffix = '</body></html>'
         #print threading.current_thread().name
@@ -420,7 +432,14 @@ class Tab(object):
             else:
                 self._tab_icon = self.ICON_BUSY
         self.set_tab_icon_and_colour()
-    
+        # CODEX CHANGE START: timestamp when the main thread finishes this callback
+        _diag_log_event4(
+            self.logger, 'diag_main_thread_exit',
+            getattr(self, "_codex_timing_h5file", None),
+            device=self.device_name,
+        )
+        # CODEX CHANGE END
+
     @inmain_decorator(True)
     def set_tab_icon_and_colour(self):
         """Set the tab icon and the colour of its text to the values of
