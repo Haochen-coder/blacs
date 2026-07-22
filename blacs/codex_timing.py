@@ -42,8 +42,29 @@ def install_no_codex_timing_stdout_filter(logger):
                 handler.addFilter(_NoCodexTimingFilter())
 
 
+# CODEX CHANGE START: diagnostic-only overhead experiment (diag_instrumentation_overhead)
+# Lets almost all routine per-shot timing calls be skipped, to measure how much
+# the instrumentation itself costs, while never suppressing the safety-critical
+# events the test harness's hardware safety gate scans for (spectrum_profile /
+# spectrum_dma / spectrum_sequence / spectrum_arm -- these must always reach
+# BLACS.log so the "0 unsafe events" check stays meaningful), and keeping
+# 'pulseblaster_start_command_before' alive since it is the single event used
+# to compute full_start_to_start_cycle_ms, the metric being compared.
+_ALWAYS_LOGGED_EVENTS = frozenset({'pulseblaster_start_command_before'})
+_SAFETY_CRITICAL_PREFIXES = ('spectrum_profile', 'spectrum_dma', 'spectrum_sequence', 'spectrum_arm')
+
+
+def _timing_disabled():
+    return os.environ.get('BLACS_CODEX_TIMING_DISABLED', '').strip().lower() in ('1', 'true', 'yes', 'on')
+# CODEX CHANGE END: diagnostic-only overhead experiment
+
+
 def log_event(logger, event, shot_file=None, **fields):
     """Write one wall-clock timestamp that can be compared across processes."""
+    # CODEX CHANGE START: diagnostic-only overhead experiment (diag_instrumentation_overhead)
+    if _timing_disabled() and event not in _ALWAYS_LOGGED_EVENTS and not event.startswith(_SAFETY_CRITICAL_PREFIXES):
+        return
+    # CODEX CHANGE END: diagnostic-only overhead experiment
     payload = {
         "event": event,
         "pid": os.getpid(),
