@@ -818,8 +818,13 @@ class QueueManager(object):
             
     @inmain_decorator(wait_for_return=True)
     def get_next_file(self):
-        return str(self._model.takeRow(0)[0].text())
-    
+        # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+        log_event(self._logger, 'queue_get_next_file_start')
+        result = str(self._model.takeRow(0)[0].text())
+        log_event(self._logger, 'queue_get_next_file_end', result)
+        return result
+        # CODEX CHANGE END: rearm/requeue breakdown instrumentation
+
     @inmain_decorator(wait_for_return=True)
     def has_next_file(self):
         return self._model.rowCount() > 0
@@ -1315,8 +1320,11 @@ class QueueManager(object):
                 # Keep executing post_experiment state of each tab and waiting on them until
                 # they are all done or have all errored/restarted/failed. If one fails, we
                 # still have to transition the rest to manual mode:
-                # After the post_experiment state has been executed, implicitly transition to 
-                # manual below if necessary 
+                # After the post_experiment state has been executed, implicitly transition to
+                # manual below if necessary
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(self._logger, 'queue_post_experiment_dispatch_start', path)
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
                 while stop_groups:
                     transition_list = {}
                     # Transition the next group to manual mode:
@@ -1364,9 +1372,17 @@ class QueueManager(object):
                         inmain(tab.disconnect_restart_receiver, restart_function)
                         del transition_list[name]
                     
-                if error_condition:                
+                if error_condition:
                     self.set_status("Error in transtion to manual\nQueue Paused")
-                                       
+                # CODEX CHANGE START: rearm/requeue breakdown instrumentation
+                log_event(
+                    self._logger,
+                    'queue_post_experiment_dispatch_end',
+                    path,
+                    error_condition=error_condition,
+                )
+                # CODEX CHANGE END: rearm/requeue breakdown instrumentation
+
             except Exception:
                 error_condition = True
                 logger.exception("Error in queue manager execution. Queue paused.")
