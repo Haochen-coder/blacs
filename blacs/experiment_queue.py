@@ -1288,7 +1288,12 @@ class QueueManager(object):
                     # CODEX CHANGE START: performance cache A/B diagnostics
                     log_event(self._logger, 'queue_front_panel_store_start', path)
                     # CODEX CHANGE END: performance cache A/B diagnostics
+                    # CODEX CHANGE START: un-gated diagnostic bracket (bypasses
+                    # the BLACS_CACHE_DIAGNOSTICS gate so it fires in this test setup)
+                    _write_timing_event(self._logger, 'diag_h5_write_start', path)
                     self.BLACS.front_panel_settings.store_front_panel_in_h5(hdf5_file,states,tab_positions,window_data,plugin_data,save_conn_table=False, save_queue_data=False)
+                    _write_timing_event(self._logger, 'diag_h5_write_end', path)
+                    # CODEX CHANGE END
                     # CODEX CHANGE START: performance cache A/B diagnostics
                     log_event(self._logger, 'queue_front_panel_store_end', path)
                     # CODEX CHANGE END: performance cache A/B diagnostics
