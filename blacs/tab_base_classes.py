@@ -400,6 +400,11 @@ class Tab(object):
     def _update_error_and_tab_icon(self):
         """Udate and show the error message for the tab, and update the icon
         and text colour on the tab"""
+        # CODEX CHANGE START: dose-response bracket -- timestamp the moment the
+        # main thread actually starts running this callback.
+        from blacs.codex_timing import log_event as _diag_log_event5
+        _diag_log_event5(self.logger, 'diag_main_thread_entry', device=self.device_name)
+        # CODEX CHANGE END
         prefix = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0//EN" "http://www.w3.org/TR/REC-html40/strict.dtd">\n<html><head><meta name="qrichtext" content="1" /><style type="text/css">\np, li { white-space: pre-wrap; }\n</style></head><body style=" font-family:"MS Shell Dlg 2"; font-size:7.8pt; font-weight:400; font-style:normal;">'
         suffix = '</body></html>'
         #print threading.current_thread().name
@@ -410,7 +415,7 @@ class Tab(object):
             if self.error_message:
                 if self.state == 'fatal error':
                     self._tab_icon = self.ICON_FATAL_ERROR
-                else: 
+                else:
                     self._tab_icon = self.ICON_ERROR
         else:
             self._ui.notresponding.hide()
@@ -420,6 +425,9 @@ class Tab(object):
             else:
                 self._tab_icon = self.ICON_BUSY
         self.set_tab_icon_and_colour()
+        # CODEX CHANGE START: dose-response bracket -- main thread finished
+        _diag_log_event5(self.logger, 'diag_main_thread_exit', device=self.device_name)
+        # CODEX CHANGE END
     
     @inmain_decorator(True)
     def set_tab_icon_and_colour(self):
@@ -892,8 +900,14 @@ class Tab(object):
 
                             # Send the results back to the GUI function
                             logger.debug('returning worker results to function %s' % func.__name__)
+                            # CODEX CHANGE START: dose-response bracket (no shot_file needed;
+                            # consumed by chronological pairing per device in analysis)
+                            from blacs.codex_timing import log_event as _diag_log_event5
+                            _diag_log_event5(self.logger, 'diag_pre_state_assign', device=self.device_name, func=func.__name__)
                             self.state = '%s (GUI)'%func.__name__
-                            
+                            _diag_log_event5(self.logger, 'diag_pre_generator_send', device=self.device_name, func=func.__name__)
+                            # CODEX CHANGE END
+
                             if old_worker_flow:
                                 next_yield = generator.send(results_send_list[0])
                             else:
